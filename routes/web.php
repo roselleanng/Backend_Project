@@ -40,6 +40,9 @@ use App\Http\Controllers\MonitoringInvestigationController; //investigation
 Route::get('/', function () {
     return view('welcome');
 });
+Route::get('/status', function () {
+    return view('status');
+});
 
 // MODEL DAPAT DIRI
 Route::get('/get_details', function () {
