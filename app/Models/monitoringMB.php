@@ -16,7 +16,10 @@ class MonitoringMB extends Model
     protected $fillable = [
         'month',
         'petitioner',
-        'location',
+        'province',
+        'city_municipality',
+        'barangay',
+        'sitio',
         'travel_date_from',
         'travel_date_to',
         'report_date',

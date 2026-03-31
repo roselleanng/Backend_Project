@@ -9,6 +9,10 @@ class ISAG extends Model
 {
     use HasFactory;
 
+    protected $table = 'i_s_a_g_s';
+
+    protected $primaryKey = 'id'; // Define the primary key column
+
     protected $fillable = [
         'name',
         'area',
@@ -21,5 +25,8 @@ class ISAG extends Model
         'released',
         'status',
         'remarks',
+        'attachment',
+        'documents',
+        'vsheet',
     ];
 }

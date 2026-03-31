@@ -16,6 +16,10 @@ class MonitoringOSTC extends Model
     protected $fillable = [
         'client',
         'certification_no',
+        'kind_of_sample',
+        'weight',
+        'source_origin',
+        'destination',
         'received_ord',
         'received_mmd',
         'payment_date',

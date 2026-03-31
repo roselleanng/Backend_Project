@@ -42,6 +42,8 @@ class Details extends Model
         'oth_rs',
         'others',
         'application',
+        'expiration_date',
+        'renewal_file_date',
         'comments'
     ];
 

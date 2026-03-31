@@ -14,8 +14,9 @@ class DetailsController extends Controller
     \Log::info('Received data:', $request->all());
         // Validate incoming request data
         $request->validate([
-            'stage_of_processing' => 'required',
+            'stage_of_processing' => 'nullable',
             'status' => 'required',
+            'tenement_number' => 'nullable',
             'tenement_name' => 'required',
             'date_filed' => 'required|date',
             'barangay' => 'nullable',
@@ -40,7 +41,10 @@ class DetailsController extends Controller
             'contact_no' => 'required',
             'email' => 'required|email',
             'address' => 'required',
+            'oth_rs' => 'nullable',
             'others' => 'nullable',
+            'expiration_date' => 'nullable',
+            'renewal_file_date' => 'nullable',
             'application' => 'required',
         ]);
     
@@ -78,6 +82,8 @@ class DetailsController extends Controller
             'city', 'city1', 'city2', 'city3',
             'province', 'province1', 'province2', 'province3'
         ]));
+
+
     
         // Save each location field
         $details->barangay = $barangays[0] ?? null;
@@ -103,13 +109,11 @@ class DetailsController extends Controller
     }
     
 
-    // Method to update an existing record
     public function update(Request $request, $id)
     {
-        // Find the record by ID
         $details = Details::findOrFail($id);
-        // Validate incoming request data
-        $request->validate([
+    
+        $validatedData = $request->validate([
             'stage_of_processing' => 'nullable',
             'stage_of_processing_details' => 'nullable',
             'status' => 'nullable',
@@ -131,7 +135,7 @@ class DetailsController extends Controller
             'province' => 'nullable',
             'province1' => 'nullable',
             'province2' => 'nullable',
-            'province3' => 'nullable',   
+            'province3' => 'nullable',
             'commodity' => 'nullable',
             'authorized_rep' => 'nullable',
             'category' => 'nullable',
@@ -140,51 +144,104 @@ class DetailsController extends Controller
             'address' => 'nullable',
             'oth_rs' => 'nullable',
             'others' => 'nullable',
+            'expiration_date' => 'nullable',
+            'renewal_file_date' => 'nullable',
             'application' => 'nullable',
         ]);
-
-        // Update the record with the new data
-        $details->update($request->all());
-
-        // Optionally, you can return a response indicating success
-        return response()->json(['message' => 'Record updated successfully'], 200);
+    
+        // Convert empty strings to null
+        foreach ($validatedData as $key => $value) {
+            if ($value === '') {
+                $validatedData[$key] = null;
+            }
+        }
+    
+        // Handle location grouping (same as create)
+        $barangays = array_values(array_filter([
+            $validatedData['barangay'] ?? null,
+            $validatedData['barangay1'] ?? null,
+            $validatedData['barangay2'] ?? null,
+            $validatedData['barangay3'] ?? null,
+        ]));
+    
+        $cities = array_values(array_filter([
+            $validatedData['city'] ?? null,
+            $validatedData['city1'] ?? null,
+            $validatedData['city2'] ?? null,
+            $validatedData['city3'] ?? null,
+        ]));
+    
+        $provinces = array_values(array_filter([
+            $validatedData['province'] ?? null,
+            $validatedData['province1'] ?? null,
+            $validatedData['province2'] ?? null,
+            $validatedData['province3'] ?? null,
+        ]));
+    
+        // Fill other fields EXCEPT location fields
+        $details->fill(collect($validatedData)->except([
+            'barangay','barangay1','barangay2','barangay3',
+            'city','city1','city2','city3',
+            'province','province1','province2','province3'
+        ])->toArray());
+    
+        // Assign grouped locations
+        $details->barangay = $barangays[0] ?? null;
+        $details->barangay1 = $barangays[1] ?? null;
+        $details->barangay2 = $barangays[2] ?? null;
+        $details->barangay3 = $barangays[3] ?? null;
+    
+        $details->city = $cities[0] ?? null;
+        $details->city1 = $cities[1] ?? null;
+        $details->city2 = $cities[2] ?? null;
+        $details->city3 = $cities[3] ?? null;
+    
+        $details->province = $provinces[0] ?? null;
+        $details->province1 = $provinces[1] ?? null;
+        $details->province2 = $provinces[2] ?? null;
+        $details->province3 = $provinces[3] ?? null;
+    
+        $details->save();
+    
+        return response()->json([
+            'message' => 'Record updated successfully',
+            'data' => $details
+        ], 200);
     }
 
     // Method to delete an existing record
     public function delete($id)
     {
-        // Find the record by ID
-        $details = Details::findOrFail($id);
-
-        // Delete the record
-        $details->delete();
-
-        // Optionally, you can return a response indicating success
-        return response()->json(['message' => 'Record deleted successfully'], 200);
-    }
-    // Method to update the comment of a specific detail
-    public function updateComment(Request $request, )
-    {
         try {
-            // Validate incoming request data
-            $request->validate([
-                'id' => 'required', // Ensure detail_id exists in the database
-                'comments' => 'required|string|max:1000', // Validate the comment field
-            ]);
-
-            // Find the record by ID
-            $details = Details::findOrFail($request->id);
-
-            // Update only the comment field
-            $details->update([
-                'comments' => $request->comments,
-            ]);
-
-            return response()->json(['message' => 'Comment updated successfully'], 200);
-        } catch (\Exception $e) {
-            return response()->json(['error' => 'Failed to update comment', 'exception' => $e->getMessage()], 500);
+            $details = Details::findOrFail($id);
+            $details->delete();
+    
+            return response()->json(['message' => 'Record deleted successfully'], 200);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Delete failed',
+                'error' => $e->getMessage(),
+                'line' => $e->getLine(),
+                'file' => $e->getFile(),
+            ], 500);
         }
     }
+    // Method to update the comment of a specific detail
+    public function updateComment(Request $request)
+    {
+        $request->validate([
+            'id' => 'required',
+            'comments' => 'nullable|string|max:1000',
+        ]);
+    
+        $details = Details::findOrFail($request->id);
+    
+        $details->comments = $request->comments;
+        $details->save();
+    
+        return response()->json(['message' => 'Comment updated successfully'], 200);
+    }
+
     // Method to get a specific record by ID
     public function getDetailsById($id)
     {
@@ -201,28 +258,29 @@ class DetailsController extends Controller
     }
 
     // Method to update the status of a specific detail
-    public function updateStatus(Request $request)
+    public function updateStatus(Request $request, $id)
     {
-        try {
-            // Validate incoming request data
-            $request->validate([
-                'id' => 'nullable',
-                'status' => 'required|string|max:1000', // Validate the status field
-                'stage_of_processing' => 'nullable|string|max:1000', // Validate the stage_of_processing field
-            ]);
-
-            // Find the record by ID
-            $details = Details::findOrFail($request->id);
-
-            // Update the status and stage_of_processing fields
-            $details->update([
-                'status' => $request->status,
-                'stage_of_processing' => $request->stage_of_processing,
-            ]);
-
-            return response()->json(['message' => 'Status updated successfully'], 200);
-        } catch (\Exception $e) {
-            return response()->json(['error' => 'Failed to update status', 'exception' => $e->getMessage()], 500);
+        $request->validate([
+            'status' => 'required|string|max:1000',
+            'stage_of_processing' => 'nullable|string|max:1000',
+        ]);
+    
+        $details = Details::findOrFail($id);
+    
+        $details->status = $request->status;
+    
+        // Only keep stage_of_processing for On-going Process
+        if ($request->status === 'On-going Process') {
+            $details->stage_of_processing = $request->stage_of_processing;
+        } else {
+            $details->stage_of_processing = null;
         }
+    
+        $details->save();
+    
+        return response()->json([
+            'message' => 'Status updated successfully',
+            'data' => $details
+        ], 200);
     }
 }

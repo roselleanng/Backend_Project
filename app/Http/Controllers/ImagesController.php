@@ -11,78 +11,89 @@ class ImagesController extends Controller
 {
     public function update(Request $request)
 {
-    $validatedData = $request->validate([
+    $request->validate([
         'id_reference' => 'required|integer',
-        'img' => 'array',
-        'img.*' => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
+        'img1.*' => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
+        'img2.*' => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
+        'img3.*' => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
+        'img4.*' => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
+        'img5.*' => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
+
     ]);
 
-    \Log::info('Validation Passed:', ['data' => $validatedData]);
+    $id = $request->id_reference;
 
-    $id_reference = $validatedData['id_reference'];
-    $imgKeys = ['img1', 'img2', 'img3', 'img4', 'img5', 'img6', 'img7', 'img8', 'img9', 'img10'];
-    $newImages = [];
+    $imageRecord = Images::firstOrNew([
+        'id_reference' => $id
+    ]);
 
-    // Find the record or create a new one
-    $imageRecord = Images::firstOrNew(['id_reference' => $id_reference]);
+    for ($i = 1; $i <= 10; $i++) {
 
-    foreach ($imgKeys as $imgKey) {
+        $imgKey = 'img' . $i;
+
         if ($request->hasFile($imgKey)) {
-            \Log::info("File detected for: " . $imgKey);
 
-            // Get existing images (if any)
-            $oldFilePaths = explode(',', $imageRecord->$imgKey) ?? [];
+            $existingImages = json_decode($imageRecord->$imgKey, true) ?? [];
 
-            // Delete old files
-            foreach ($oldFilePaths as $oldPath) {
-                if (Storage::disk('public')->exists("Images/{$imgKey}/{$oldPath}")) {
-                    Storage::disk('public')->delete("Images/{$imgKey}/{$oldPath}");
-                }
+            foreach ($request->file($imgKey) as $file) {
+
+                $fileName = Str::uuid() . '.' . $file->getClientOriginalExtension();
+
+                // ✅ MATCH RENEWAL STRUCTURE
+                $folder = "Images/{$id}/requirement_{$i}";
+
+                $path = $file->storeAs($folder, $fileName, 'public');
+
+                $existingImages[] = $path;
             }
 
-            // Store new files
-            $uploadedPaths = [];
-            $files = $request->file($imgKey); // This should be an array of files
-
-            // Check if $files is an array
-            if (is_array($files)) {
-                foreach ($files as $file) {
-                    $originalName = time() . '-' . $file->getClientOriginalName();
-                    $file->storeAs("public/Images/{$imgKey}", $originalName);
-                    $uploadedPaths[] = $originalName; // Store the file name
-                }
-            } else {
-                // Handle single file upload
-                $originalName = time() . '-' . $files->getClientOriginalName();
-                $files->storeAs("public/Images/{$imgKey}", $originalName);
-                $uploadedPaths[] = $originalName; // Store the file name
-            }
-
-            // Store the new images as a comma-separated string
-            $newImages[$imgKey] = implode(',', array_merge($oldFilePaths, $uploadedPaths));
-        } else {
-            \Log::info("No file found for: " . $imgKey);
+            $imageRecord->$imgKey = json_encode($existingImages);
         }
     }
 
-    // Log new images before saving
-    \Log::info('New images before fill:', ['new_images' => $newImages]);
+    $imageRecord->save();
 
-    // Fill the model with new image paths
-    $imageRecord->fill(array_merge($newImages, ['id_reference' => $id_reference]));
+    return response()->json([
+        'message' => 'Images uploaded successfully'
+    ]);
+}
 
-    // Attempt to save the record
-    try {
-        if (!$imageRecord->save()) {
-            \Log::error('Failed to save!', ['errors' => $imageRecord->getErrors()]);
-            return response()->json(['error' => 'Failed to save image record.'], 422);
-        }
-    } catch (\Exception $e) {
-        \Log::error('Exception occurred while saving:', ['message' => $e->getMessage()]);
-        return response()->json(['error' => 'An error occurred while saving.'], 500);
+public function deleteImage(Request $request)
+{
+    $request->validate([
+        'id_reference' => 'required|integer',
+        'requirement_no' => 'required|integer',
+        'filename' => 'required|string'
+    ]);
+
+    $column = 'img' . $request->requirement_no;
+
+    $image = Images::where('id_reference', $request->id_reference)->first();
+
+    if (!$image || !$image->$column) {
+        return response()->json(['message' => 'Image not found'], 404);
     }
 
-    return response()->json(['success' => 'Images uploaded successfully.']);
+    $images = json_decode($image->$column, true) ?? [];
+
+    if (!in_array($request->filename, $images)) {
+        return response()->json(['message' => 'Image not found in record'], 404);
+    }
+
+    // Remove from array
+    $updatedImages = array_values(array_filter($images, function ($file) use ($request) {
+        return $file !== $request->filename;
+    }));
+
+    // Delete from storage
+    Storage::disk('public')->delete($request->filename);
+
+    $image->$column = json_encode($updatedImages);
+    $image->save();
+
+    return response()->json([
+        'message' => 'Image deleted successfully'
+    ]);
 }
 
 

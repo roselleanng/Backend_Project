@@ -9,6 +9,10 @@ class CSAG extends Model
 {
     use HasFactory;
 
+    protected $table = 'c_s_a_g_s';
+
+    protected $primaryKey = 'id'; // Define the primary key column
+
     protected $fillable = [
         'name',
         'area',
@@ -21,5 +25,24 @@ class CSAG extends Model
         'released',
         'status',
         'remarks',
+        'attachment',
+        'documents',
+        'vsheet',
     ];
+
+    // Accessors to return empty string instead of null for nullable string fields
+    public function getSitioAttribute($value)
+    {
+        return $value ?? '';
+    }
+
+    public function getStatusAttribute($value)
+    {
+        return $value ?? '';
+    }
+
+    public function getRemarksAttribute($value)
+    {
+        return $value ?? '';
+    }
 }

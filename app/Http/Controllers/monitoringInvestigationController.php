@@ -16,17 +16,24 @@ class MonitoringInvestigationController extends Controller
         $request->validate([
             'month' => 'required|string',
             'text_field' => 'required|string',
+            'complainant' => 'required|string',
             'complaint_received' => 'required|string',
+            'province' => 'required|string',
+            'city_municipality' => 'required|string',
+            'barangay' => 'required|string',
+            'sitio' => 'nullable|string',
             'date_acted' => 'nullable|date',
             'report_date' => 'nullable|date',
             'transmittal_date' => 'nullable|date',
             'released_date' => 'nullable|date',
             'mmd_personnel' => 'nullable|string',
             'remarks' => 'nullable|string',
+            'HistoricalData' => 'nullable|mimes:pdf|max:5120',
             'MOVpdf' => 'nullable|mimes:pdf|max:5120',
             'coordinates' => 'nullable|string',
         ]);
         $filePath = null;
+        $filePath2 = null;
 
         if ($request->hasFile('MOVpdf')) {
             $file = $request->file('MOVpdf');
@@ -39,16 +46,33 @@ class MonitoringInvestigationController extends Controller
             }
         }
 
+        if ($request->hasFile('HistoricalData')) {
+            $file = $request->file('HistoricalData');
+            
+            // Check if the file is indeed a valid instance of UploadedFile
+            if ($file instanceof \Illuminate\Http\UploadedFile) {
+                $filePath2 = $file->store('public/Investigation');
+            } else {
+                return response()->json(['message' => 'Uploaded file is not valid'], 400);
+            }
+        }
+
         $MonitoringInvestigation = MonitoringInvestigation::create([
             'month' => $request->input('month'),
             'text_field' => $request->input('text_field'),
+            'complainant' => $request->input('complainant'),
             'complaint_received' => $request->input('complaint_received'),
+            'province' => $request->input('province'),
+            'city_municipality' => $request->input('city_municipality'),
+            'barangay' => $request->input('barangay'),
+            'sitio' => $request->input('sitio'),
             'date_acted' => $request->input('date_acted'),
             'report_date' => $request->input('report_date'),
             'transmittal_date' => $request->input('transmittal_date'),
             'released_date' => $request->input('released_date'),
             'mmd_personnel' => $request->input('mmd_personnel'),
             'remarks' => $request->input('remarks'),
+            'HistoricalData' => $filePath2,
             'MOVpdf' => $filePath,
             'coordinates' => $request->input('coordinates'),
         ]);
@@ -78,6 +102,9 @@ class MonitoringInvestigationController extends Controller
         try {
             if ($MonitoringInvestigation->MOVpdf) {
                 Storage::delete($MonitoringInvestigation->MOVpdf);
+            }
+            if ($MonitoringInvestigation->HistoricalData) {
+                Storage::delete($MonitoringInvestigation->HistoricalData);
             }
 
             $MonitoringInvestigation->delete();
@@ -123,36 +150,128 @@ class MonitoringInvestigationController extends Controller
         $validatedData = $request->validate([
             'month' => 'required|string',
             'text_field' => 'required|string',
+            'complainant' => 'required|string',
             'complaint_received' => 'required|string',
+            'province' => 'required|string',
+            'city_municipality' => 'required|string',
+            'barangay' => 'required|string',
+            'sitio' => 'nullable|string',
             'date_acted' => 'nullable|date',
             'report_date' => 'nullable|date',
             'transmittal_date' => 'nullable|date',
             'released_date' => 'nullable|date',
             'mmd_personnel' => 'nullable|string',
             'remarks' => 'nullable|string',
-            'MOVpdf' => 'required|file|mimes:pdf|max:5120',
+            'HistoricalData' => 'nullable|file|mimes:pdf|max:5120',
+            'MOVpdf' => 'nullable|file|mimes:pdf|max:5120',
             'coordinates' => 'nullable|string',
         ]);
-    
-        // Handle file upload if present
-        if ($request->hasFile('MOVpdf')) {
-            // Delete the old file if it exists
-            if ($MonitoringInvestigation->MOVpdf) {
+
+       /*
+        |--------------------------------------------------------------------------
+        | 1️⃣ DELETE EXISTING MOV
+        |--------------------------------------------------------------------------
+        */
+        if ($request->clear_MOVpdf == '1') {
+
+            if ($MonitoringInvestigation->MOVpdf &&
+                Storage::disk('public')->exists($MonitoringInvestigation->MOVpdf)) {
                 Storage::disk('public')->delete($MonitoringInvestigation->MOVpdf);
             }
-    
-            // Store the new file
-            $filePath = $request->file('MOVpdf')->store('public/Investigation');
-            $validatedData['MOVpdf'] = $filePath;
-        } else {
-            // If no file is uploaded, ensure the existing file path remains unchanged
+
+            $validatedData['MOVpdf'] = null;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | 2️⃣ DELETE EXISTING Historical Data
+        |--------------------------------------------------------------------------
+        */
+        if ($request->clear_HistoricalData == '1') {
+
+            if ($MonitoringInvestigation->map &&
+                Storage::disk('public')->exists($MonitoringInvestigation->HistoricalData)) {
+
+                Storage::disk('public')->delete($MonitoringInvestigation->HistoricalData);
+            }
+
+            $validatedData['HistoricalData'] = null;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | 3️⃣ HANDLE MOV UPLOAD
+        |--------------------------------------------------------------------------
+        */
+        if ($request->hasFile('MOVpdf')) {
+
+            if ($MonitoringInvestigation->MOVpdf &&
+                Storage::disk('public')->exists($MonitoringInvestigation->MOVpdf)) {
+
+                Storage::disk('public')->delete($MonitoringInvestigation->MOVpdf);
+            }
+
+            $validatedData['MOVpdf'] =
+                $request->file('MOVpdf')
+                        ->store('Investigation', 'public');
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | 4️⃣ HANDLE Historical Data
+        |--------------------------------------------------------------------------
+        */
+        if ($request->hasFile('HistoricalData')) {
+
+            if ($MonitoringInvestigation->map &&
+                Storage::disk('public')->exists($MonitoringInvestigation->HistoricalData)) {
+
+                Storage::disk('public')->delete($MonitoringInvestigation->HistoricalData);
+            }
+
+            $validatedData['HistoricalData'] =
+                $request->file('HistoricalData')
+                        ->store('Investigation', 'public');
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | 5️⃣ KEEP EXISTING FILES IF UNCHANGED
+        |--------------------------------------------------------------------------
+        */
+        if (!$request->hasFile('MOVpdf') && $request->clear_MOVpdf != '1') {
             $validatedData['MOVpdf'] = $MonitoringInvestigation->MOVpdf;
         }
-    
-        // Update the MonitoringInvestigation entry with the validated data
+
+        if (!$request->hasFile('HistoricalData') && $request->clear_HistoricalData != '1') {
+            $validatedData['HistoricalData'] = $MonitoringInvestigation->map;
+        }
+
         $MonitoringInvestigation->update($validatedData);
+
+        return response()->json($MonitoringInvestigation, 200);
+    }
+
+    public function deleteAll()
+    {
+        try {
     
-        // Return the updated entry as a JSON response
-        return response()->json($MonitoringInvestigation);
-    }   
+            $files = MonitoringInvestigation::whereNotNull('MOVpdf')->pluck('MOVpdf');
+    
+            Storage::disk('public')->delete($files->toArray());
+    
+            MonitoringInvestigation::truncate();
+    
+            return response()->json([
+                'message' => 'All entries deleted successfully'
+            ]);
+    
+        } catch (Exception $e) {
+    
+            return response()->json([
+                'message' => 'Failed to delete all entries',
+                'error' => $e->getMessage()
+            ], 500);
+        }
+    }
 }

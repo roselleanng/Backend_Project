@@ -35,7 +35,6 @@ class AccountsController extends Controller
         // Validate incoming request data
         $request->validate([
             'username' => 'required',
-            'email' => 'required',
             'password' => 'required',
         ]);
 
@@ -50,5 +49,11 @@ class AccountsController extends Controller
     {
         $user = $request->user(); // Retrieve current authenticated user
         return response()->json(['username' => $user->username]);
+    }
+
+    public function getAccounts()
+    {
+        $accounts = Accounts::all();
+        return response()->json($accounts);
     }
 }

@@ -17,11 +17,6 @@ class Images extends Model
         'img3',
         'img4',
         'img5',
-        'img6',
-        'img7',
-        'img8',
-        'img9',
-        'img10',
     ];
 
     public $timestamps = false;

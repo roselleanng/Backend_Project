@@ -10,6 +10,8 @@ class MOEP extends Model
     use HasFactory;
 
     protected $table = 'm_o_e_p_s';
+    protected $primaryKey = 'id';
+
 
     protected $fillable = [
         'applicant',

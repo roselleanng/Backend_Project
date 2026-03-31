@@ -9,6 +9,10 @@ class QUARRY extends Model
 {
     use HasFactory;
 
+    protected $table = 'q_u_a_r_r_y_s';
+
+    protected $primaryKey = 'id'; // Define the primary key column
+
     protected $fillable = [
         'name',
         'area',
@@ -22,5 +26,8 @@ class QUARRY extends Model
         'released',
         'status',
         'remarks',
+        'attachment',
+        'documents',
+        'vsheet',
     ];
 }

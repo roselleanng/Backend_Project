@@ -16,14 +16,25 @@ class MonitoringInvestigation extends Model
     protected $fillable = [
         'month',
         'text_field',
+        'complainant',
         'complaint_received',
+        'province',
+        'city_municipality',
+        'barangay',
+        'sitio',
         'date_acted',
         'report_date',
         'transmittal_date',
         'released_date',
         'mmd_personnel',
         'remarks',
+        'HistoricalData',
         'MOVpdf',
         'coordinates',
     ];
+
+    public function history()
+    {
+        return $this->hasMany(HistoricalData::class);
+    }
 }

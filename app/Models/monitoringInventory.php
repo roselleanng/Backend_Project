@@ -15,7 +15,10 @@ class MonitoringInventory extends Model
 
     protected $fillable = [
         'month',
-        'location',
+        'province',
+        'city_municipality',
+        'barangay',
+        'sitio',
         'travel_date_from',
         'travel_date_to',
         'report_date',
