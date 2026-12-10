@@ -6,6 +6,7 @@ use App\Models\MonitoringWPM;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str; // Add this for generating random strings
 use Exception;
 
@@ -29,11 +30,18 @@ class MonitoringWPMController extends Controller
 
         if ($request->hasFile('MOVpdf')) {
             $file = $request->file('MOVpdf');
-            
+
             // Check if the file is indeed a valid instance of UploadedFile
             if ($file instanceof \Illuminate\Http\UploadedFile) {
-                //$filePath = $file->store('public/Work_Program_Monitoring');
-                $filePath = $request->file('MOVpdf')->store('Work_Program_Monitoring', 'public');
+                $file = $request->file('MOVpdf');
+
+                $originalName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+                $extension = $file->getClientOriginalExtension();
+                $fileName = $originalName . '_' . time() . '.' . $extension;
+
+                $filePath = $file->storeAs('Work_Program_Monitoring', $fileName, 'public');
+
+                $this->backupFile($file, 'Work_Program_Monitoring/MOVpdf', $fileName);
             } else {
                 return response()->json(['message' => 'Uploaded file is not valid'], 400);
             }
@@ -49,6 +57,8 @@ class MonitoringWPMController extends Controller
             'released_date' => $request->released_date ?: null,
             'mmd_personnel' => $request->input('mmd_personnel'),
             'MOVpdf' => $filePath,
+            'created_by' => $request->input('created_by'),
+            'updated_by' => $request->input('created_by'),
         ]);
 
         return response()->json($MonitoringWPM);
@@ -74,16 +84,26 @@ class MonitoringWPMController extends Controller
         }
 
         try {
+            // delete local file
             if ($MonitoringWPM->MOVpdf &&
-            Storage::disk('public')->exists($MonitoringWPM->MOVpdf)) {
-        
-            Storage::disk('public')->delete($MonitoringWPM->MOVpdf);
-        }
+                Storage::disk('public')->exists($MonitoringWPM->MOVpdf)) {
 
+                Storage::disk('public')->delete($MonitoringWPM->MOVpdf);
+            }
+
+            // delete backup file
+            $this->deleteBackupFile('Work_Program_Monitoring/MOVpdf', $MonitoringWPM->MOVpdf);
+
+            // delete database record
             $MonitoringWPM->delete();
+
             return response()->json(['message' => 'Entry deleted successfully']);
+
         } catch (Exception $e) {
-            return response()->json(['message' => 'Failed to delete entry', 'error' => $e->getMessage()], 500);
+            return response()->json([
+                'message' => 'Failed to delete entry',
+                'error' => $e->getMessage()
+            ], 500);
         }
     }
 
@@ -136,50 +156,39 @@ class MonitoringWPMController extends Controller
         $validatedData['transmittal_date'] = $validatedData['transmittal_date'] ?? null;
         $validatedData['released_date'] = $validatedData['released_date'] ?? null;
     
-        /*
-        |--------------------------------------------------------------------------
-        | 1️⃣ DELETE EXISTING FILE (If Checkbox Checked)
-        |--------------------------------------------------------------------------
-        */
         if ($request->clear_MOVpdf == '1') {
-    
-            if ($MonitoringWPM->MOVpdf &&
-                Storage::disk('public')->exists($MonitoringWPM->MOVpdf)) {
-    
+            if ($MonitoringWPM->MOVpdf && Storage::disk('public')->exists($MonitoringWPM->MOVpdf)) {
                 Storage::disk('public')->delete($MonitoringWPM->MOVpdf);
             }
-    
+
+            $this->deleteBackupFile('Work_Program_Monitoring/MOVpdf', $MonitoringWPM->MOVpdf);
+
             $validatedData['MOVpdf'] = null;
         }
-    
-        /*
-        |--------------------------------------------------------------------------
-        | 2️⃣ HANDLE NEW FILE UPLOAD
-        |--------------------------------------------------------------------------
-        */
-        if ($request->hasFile('MOVpdf')) {
-    
-            if ($MonitoringWPM->MOVpdf &&
-                Storage::disk('public')->exists($MonitoringWPM->MOVpdf)) {
-    
+        elseif ($request->hasFile('MOVpdf')) {
+            if ($MonitoringWPM->MOVpdf && Storage::disk('public')->exists($MonitoringWPM->MOVpdf)) {
                 Storage::disk('public')->delete($MonitoringWPM->MOVpdf);
             }
-    
-            $filePath = $request->file('MOVpdf')
-                                ->store('Work_Program_Monitoring', 'public');
-    
+
+            $this->deleteBackupFile('Work_Program_Monitoring/MOVpdf', $MonitoringWPM->MOVpdf);
+
+            $file = $request->file('MOVpdf');
+
+            $originalName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+            $extension = $file->getClientOriginalExtension();
+            $fileName = $originalName . '_' . time() . '.' . $extension;
+
+            $filePath = $file->storeAs('Work_Program_Monitoring', $fileName, 'public');
+
+            $this->backupFile($file, 'Work_Program_Monitoring/MOVpdf', $fileName);
+
             $validatedData['MOVpdf'] = $filePath;
         }
-    
-        /*
-        |--------------------------------------------------------------------------
-        | 3️⃣ KEEP EXISTING FILE IF NOTHING CHANGED
-        |--------------------------------------------------------------------------
-        */
-        if (!$request->hasFile('MOVpdf') && $request->clear_MOVpdf != '1') {
+        else {
             $validatedData['MOVpdf'] = $MonitoringWPM->MOVpdf;
         }
-    
+
+        $validatedData['updated_by'] = $request->input('updated_by');
         $MonitoringWPM->update($validatedData);
     
         return response()->json($MonitoringWPM);
@@ -205,6 +214,39 @@ class MonitoringWPMController extends Controller
                 'message' => 'Failed to delete all entries',
                 'error' => $e->getMessage()
             ], 500);
+        }
+    }
+
+    private function backupFile($file, $folder, $fileName)
+    {
+        try {
+            $backupRoot = env('MTSS_BACKUP_PATH');
+
+            if (!$backupRoot) return;
+
+            $backupFolder = rtrim($backupRoot, '\\/') . '\\' . str_replace('/', '\\', $folder);
+
+            if (!is_dir($backupFolder)) {
+                mkdir($backupFolder, 0777, true);
+            }
+
+            copy($file->getRealPath(), $backupFolder . '\\' . $fileName);
+        } catch (\Throwable $e) {
+            \Log::error('WPM backup failed: ' . $e->getMessage());
+        }
+    }
+
+    private function deleteBackupFile($folder, $filePath)
+    {
+        if (!$filePath) return;
+
+        $backupRoot = env('MTSS_BACKUP_PATH');
+        if (!$backupRoot) return;
+
+        $backupPath = rtrim($backupRoot, '\\/') . '\\' . str_replace('/', '\\', $folder) . '\\' . basename($filePath);
+
+        if (file_exists($backupPath)) {
+            unlink($backupPath);
         }
     }
 }

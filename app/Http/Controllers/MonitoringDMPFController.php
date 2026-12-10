@@ -19,7 +19,6 @@ class MonitoringDMPFController extends Controller
      */
     public function store(Request $request)
     {
-        // Validate the incoming request data
         $validatedData = $request->validate([
             'month' => 'required|string',
             'dmpf_endorsed' => 'required|string',
@@ -27,24 +26,40 @@ class MonitoringDMPFController extends Controller
             'endorsed' => 'nullable|date',
             'transmittal' => 'nullable|date',
             'released' => 'nullable|date',
-            'MOVpdf' => 'nullable|mimes:pdf|max:5120', // Ensure the file is a PDF and max size is 5MB
+            'MOVpdf' => 'nullable|mimes:pdf|max:5120',
         ]);
 
-
-        // Check if the request contains a file named 'MOVpdf'
         $filePath = null;
 
         if ($request->hasFile('MOVpdf')) {
-            $filePath = $request->file('MOVpdf')
-                ->store('DMPF', 'public');
+
+            $file = $request->file('MOVpdf');
+
+            $originalName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+            $extension = $file->getClientOriginalExtension();
+
+            $fileName = $originalName . '_' . time() . '.' . $extension;
+
+            // 🔹 SAVE LOCAL
+            $filePath = $file->storeAs('DMPF', $fileName, 'public');
+
+            // 🔹 SAVE BACKUP
+            $this->backupFile($file, 'DMPF/MOVpdf', $fileName);
         }
 
-        // Create a new MonitoringDMPF entry with the validated data
-        $MonitoringDMPF = MonitoringDMPF::create(
-            array_merge($validatedData, ['MOVpdf' => $filePath])
-        );
-        // Return the newly created entry as a JSON response
-        return response()->json($MonitoringDMPF);
+        $MonitoringDMPF = MonitoringDMPF::create([
+            'month' => $request->input('month'),
+            'dmpf_endorsed' => $request->input('dmpf_endorsed'),
+            'filing_date' => $request->input('filing_date'),
+            'endorsed' => $request->input('endorsed'),
+            'transmittal' => $request->input('transmittal'),
+            'released' => $request->input('released'),
+            'MOVpdf' => $filePath,
+            'created_by' => $request->input('created_by'),
+            'updated_by' => $request->input('created_by'),
+        ]);
+
+        return response()->json($MonitoringDMPF, 201);
     }
 
     /**
@@ -52,9 +67,19 @@ class MonitoringDMPFController extends Controller
      *
      * @return \Illuminate\Http\JsonResponse
      */
-    public function index()
+    public function index(Request $request)
     {
-        return response()->json(MonitoringDMPF::all());
+        $query = MonitoringDMPF::query();
+
+        if ($request->has('viewer') && $request->viewer == 1 && $request->filled('dmpf_endorsed')) {
+            $approvedDmpf = strtolower(trim($request->dmpf_endorsed));
+
+            $query->whereRaw('LOWER(dmpf_endorsed) LIKE ?', ['%' . $approvedDmpf . '%']);
+        }
+
+        return response()->json(
+            $query->orderByDesc('released')->get()
+        );
     }
 
     /**
@@ -72,14 +97,26 @@ class MonitoringDMPFController extends Controller
         }
 
         try {
-            if ($MonitoringDMPF->MOVpdf) {
+            // delete local file
+            if ($MonitoringDMPF->MOVpdf &&
+                Storage::disk('public')->exists($MonitoringDMPF->MOVpdf)) {
+
                 Storage::disk('public')->delete($MonitoringDMPF->MOVpdf);
             }
 
+            // delete backup file
+            $this->deleteBackupFile('DMPF/MOVpdf', $MonitoringDMPF->MOVpdf);
+
+            // delete database record
             $MonitoringDMPF->delete();
+
             return response()->json(['message' => 'Entry deleted successfully']);
+
         } catch (Exception $e) {
-            return response()->json(['message' => 'Failed to delete entry', 'error' => $e->getMessage()], 500);
+            return response()->json([
+                'message' => 'Failed to delete entry',
+                'error' => $e->getMessage()
+            ], 500);
         }
     }
 
@@ -108,14 +145,12 @@ class MonitoringDMPFController extends Controller
      */
     public function update(Request $request, $no)
     {
-        // Find the MonitoringDMPF entry by ID
         $MonitoringDMPF = MonitoringDMPF::find($no);
-    
+
         if (!$MonitoringDMPF) {
             return response()->json(['message' => 'Entry not found'], 404);
         }
-    
-        // Validate the incoming request data
+
         $validatedData = $request->validate([
             'month' => 'required|string',
             'dmpf_endorsed' => 'required|string',
@@ -123,55 +158,55 @@ class MonitoringDMPFController extends Controller
             'endorsed' => 'nullable|date',
             'transmittal' => 'nullable|date',
             'released' => 'nullable|date',
-            'MOVpdf' => 'nullable|mimes:pdf|max:5120', // Ensure the file is a PDF and max size is 5MB
+            'MOVpdf' => 'nullable|file|mimes:pdf|max:5120',
         ]);
-    
-       /*
-        |--------------------------------------------------------------------------
-        | 1️⃣ DELETE EXISTING FILE (If Checkbox Checked)
-        |--------------------------------------------------------------------------
-        */
+
+        // DELETE existing file
         if ($request->clear_MOVpdf == '1') {
-    
             if ($MonitoringDMPF->MOVpdf &&
                 Storage::disk('public')->exists($MonitoringDMPF->MOVpdf)) {
-    
+
                 Storage::disk('public')->delete($MonitoringDMPF->MOVpdf);
             }
-    
+
+            $this->deleteBackupFile('DMPF/MOVpdf', $MonitoringDMPF->MOVpdf);
+
             $validatedData['MOVpdf'] = null;
         }
-    
-        /*
-        |--------------------------------------------------------------------------
-        | 2️⃣ HANDLE NEW FILE UPLOAD
-        |--------------------------------------------------------------------------
-        */
-        if ($request->hasFile('MOVpdf')) {
-    
+
+        // REPLACE with new file
+        elseif ($request->hasFile('MOVpdf')) {
             if ($MonitoringDMPF->MOVpdf &&
                 Storage::disk('public')->exists($MonitoringDMPF->MOVpdf)) {
-    
+
                 Storage::disk('public')->delete($MonitoringDMPF->MOVpdf);
             }
-    
-            $filePath = $request->file('MOVpdf')
-                                ->store('DMPF', 'public');
-    
+
+            $this->deleteBackupFile('DMPF/MOVpdf', $MonitoringDMPF->MOVpdf);
+
+            $file = $request->file('MOVpdf');
+
+            $originalName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+            $extension = $file->getClientOriginalExtension();
+
+            $fileName = $originalName . '_' . time() . '.' . $extension;
+
+            $filePath = $file->storeAs('DMPF', $fileName, 'public');
+
+            $this->backupFile($file, 'DMPF/MOVpdf', $fileName);
+
             $validatedData['MOVpdf'] = $filePath;
         }
-    
-        /*
-        |--------------------------------------------------------------------------
-        | 3️⃣ KEEP EXISTING FILE IF NOTHING CHANGED
-        |--------------------------------------------------------------------------
-        */
-        if (!$request->hasFile('MOVpdf') && $request->clear_MOVpdf != '1') {
+
+        // KEEP existing file
+        else {
             $validatedData['MOVpdf'] = $MonitoringDMPF->MOVpdf;
         }
-    
+
+        $validatedData['updated_by'] = $request->input('updated_by');
+
         $MonitoringDMPF->update($validatedData);
-    
+
         return response()->json($MonitoringDMPF);
     }
 
@@ -194,6 +229,38 @@ class MonitoringDMPFController extends Controller
                 'message' => 'Failed to delete all entries',
                 'error' => $e->getMessage()
             ], 500);
+        }
+    }
+    private function backupFile($file, $folder, $fileName)
+    {
+        try {
+            $backupRoot = env('MTSS_BACKUP_PATH');
+            if (!$backupRoot) return;
+
+            $backupFolder = rtrim($backupRoot, '\\/') . '\\' . str_replace('/', '\\', $folder);
+
+            if (!is_dir($backupFolder)) {
+                mkdir($backupFolder, 0777, true);
+            }
+
+            copy($file->getRealPath(), $backupFolder . '\\' . $fileName);
+
+        } catch (\Throwable $e) {
+            \Log::error('DMPF backup failed: ' . $e->getMessage());
+        }
+    }
+
+    private function deleteBackupFile($folder, $filePath)
+    {
+        if (!$filePath) return;
+
+        $backupRoot = env('MTSS_BACKUP_PATH');
+        if (!$backupRoot) return;
+
+        $backupPath = rtrim($backupRoot, '\\/') . '\\' . str_replace('/', '\\', $folder) . '\\' . basename($filePath);
+
+        if (file_exists($backupPath)) {
+            unlink($backupPath);
         }
     }
 }

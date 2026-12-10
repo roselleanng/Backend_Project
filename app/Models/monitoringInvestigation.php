@@ -31,6 +31,8 @@ class MonitoringInvestigation extends Model
         'HistoricalData',
         'MOVpdf',
         'coordinates',
+        'created_by',
+        'updated_by'
     ];
 
     public function history()

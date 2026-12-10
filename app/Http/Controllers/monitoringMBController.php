@@ -6,6 +6,7 @@ use App\Models\MonitoringMB;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str; // Add this for generating random strings
 use Exception;
 
@@ -35,14 +36,22 @@ class MonitoringMBController extends Controller
         $filePath_a = null;
         $filePath_b = null;
 
+        // STORE MOVpdf
         if ($request->hasFile('MOVpdf')) {
-            $file_a = $request->file('MOVpdf');
-            $filePath_a = $file_a->store('Minahang_Bayan_Monitoring', 'public');
+            $file = $request->file('MOVpdf');
+            $fileName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME) . '_' . time() . '.' . $file->getClientOriginalExtension();
+
+            $filePath_a = $file->storeAs('Minahang_Bayan_Monitoring', $fileName, 'public');
+            $this->backupFile($file, 'Minahang_Bayan_Monitoring/MOVpdf', $fileName);
         }
 
+        // STORE map
         if ($request->hasFile('map')) {
-            $file_b = $request->file('map');
-            $filePath_b = $file_b->store('Minahang_Bayan_Monitoring', 'public');
+            $file = $request->file('map');
+            $fileName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME) . '_' . time() . '.' . $file->getClientOriginalExtension();
+
+            $filePath_b = $file->storeAs('Minahang_Bayan_Monitoring', $fileName, 'public');
+            $this->backupFile($file, 'Minahang_Bayan_Monitoring/map', $fileName);
         }
 
         $MonitoringMB = MonitoringMB::create([
@@ -62,14 +71,39 @@ class MonitoringMBController extends Controller
 
             'MOVpdf' => $filePath_a,
             'map' => $filePath_b,
+
+            'created_by' => $request->input('created_by'),
+            'updated_by' => $request->input('created_by'),
         ]);
 
         return response()->json($MonitoringMB, 201);
     }
 
-    public function index()
+    public function index(Request $request)
     {
-        return response()->json(MonitoringMB::all(), 200);
+        $query = MonitoringMB::query();
+
+        if ($request->has('viewer') && $request->viewer == 1 && $request->filled('approved_location')) {
+            $location = trim($request->approved_location);
+            $parts = array_map('trim', explode('|', $location));
+
+            if (count($parts) >= 1 && $parts[0] !== '') {
+                $query->whereRaw('LOWER(province) = ?', [strtolower($parts[0])]);
+            }
+
+            if (count($parts) >= 2 && $parts[1] !== '') {
+                $query->whereRaw('LOWER(city_municipality) = ?', [strtolower($parts[1])]);
+            }
+
+            if (count($parts) >= 3 && $parts[2] !== '') {
+                $query->whereRaw('LOWER(barangay) = ?', [strtolower($parts[2])]);
+            }
+        }
+
+        return response()->json(
+            $query->orderByDesc('released_date')->get(),
+            200
+        );
     }
 
     /**
@@ -81,29 +115,37 @@ class MonitoringMBController extends Controller
     public function destroy($ID)
     {
         $MonitoringMB = MonitoringMB::find($ID);
-    
+
         if (!$MonitoringMB) {
             return response()->json(['message' => 'Entry not found'], 404);
         }
-    
+
         try {
-    
+            // 🔴 DELETE LOCAL MOV
             if ($MonitoringMB->MOVpdf &&
                 Storage::disk('public')->exists($MonitoringMB->MOVpdf)) {
-    
+
                 Storage::disk('public')->delete($MonitoringMB->MOVpdf);
             }
-    
+
+            // 🔴 DELETE BACKUP MOV
+            $this->deleteBackupFile('Minahang_Bayan_Monitoring/MOVpdf', $MonitoringMB->MOVpdf);
+
+            // 🔴 DELETE LOCAL MAP
             if ($MonitoringMB->map &&
                 Storage::disk('public')->exists($MonitoringMB->map)) {
-    
+
                 Storage::disk('public')->delete($MonitoringMB->map);
             }
-    
+
+            // 🔴 DELETE BACKUP MAP
+            $this->deleteBackupFile('Minahang_Bayan_Monitoring/map', $MonitoringMB->map);
+
+            // 🔴 DELETE RECORD
             $MonitoringMB->delete();
-    
+
             return response()->json(['message' => 'Entry deleted successfully']);
-    
+
         } catch (Exception $e) {
             return response()->json([
                 'message' => 'Failed to delete entry',
@@ -162,90 +204,59 @@ class MonitoringMBController extends Controller
             'MOVpdf' => 'nullable|file|mimes:pdf|max:5120',
             'map' => 'nullable|file|mimes:jpeg,jpg,png|max:5120',
         ]);
+        
+                if ($request->clear_MOVpdf == '1') {
+                    if ($MonitoringMB->MOVpdf && Storage::disk('public')->exists($MonitoringMB->MOVpdf)) {
+                        Storage::disk('public')->delete($MonitoringMB->MOVpdf);
+                    }
 
-        /*
-        |--------------------------------------------------------------------------
-        | 1️⃣ DELETE EXISTING MOV
-        |--------------------------------------------------------------------------
-        */
-        if ($request->clear_MOVpdf == '1') {
+                    $this->deleteBackupFile('Minahang_Bayan_Monitoring/MOVpdf', $MonitoringMB->MOVpdf);
+                    $validatedData['MOVpdf'] = null;
+                }
+                elseif ($request->hasFile('MOVpdf')) {
+                    if ($MonitoringMB->MOVpdf && Storage::disk('public')->exists($MonitoringMB->MOVpdf)) {
+                        Storage::disk('public')->delete($MonitoringMB->MOVpdf);
+                    }
 
-            if ($MonitoringMB->MOVpdf &&
-                Storage::disk('public')->exists($MonitoringMB->MOVpdf)) {
+                    $this->deleteBackupFile('Minahang_Bayan_Monitoring/MOVpdf', $MonitoringMB->MOVpdf);
 
-                Storage::disk('public')->delete($MonitoringMB->MOVpdf);
-            }
+                    $file = $request->file('MOVpdf');
+                    $fileName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME) . '_' . time() . '.' . $file->getClientOriginalExtension();
 
-            $validatedData['MOVpdf'] = null;
-        }
+                    $validatedData['MOVpdf'] = $file->storeAs('Minahang_Bayan_Monitoring', $fileName, 'public');
+                    $this->backupFile($file, 'Minahang_Bayan_Monitoring/MOVpdf', $fileName);
+                }
+                else {
+                    $validatedData['MOVpdf'] = $MonitoringMB->MOVpdf;
+                }
 
-        /*
-        |--------------------------------------------------------------------------
-        | 2️⃣ DELETE EXISTING MAP
-        |--------------------------------------------------------------------------
-        */
-        if ($request->clear_map == '1') {
-
-            if ($MonitoringMB->map &&
-                Storage::disk('public')->exists($MonitoringMB->map)) {
-
+                if ($request->clear_map == '1') {
+            if ($MonitoringMB->map && Storage::disk('public')->exists($MonitoringMB->map)) {
                 Storage::disk('public')->delete($MonitoringMB->map);
             }
 
+            $this->deleteBackupFile('Minahang_Bayan_Monitoring/map', $MonitoringMB->map);
             $validatedData['map'] = null;
         }
-
-        /*
-        |--------------------------------------------------------------------------
-        | 3️⃣ HANDLE MOV UPLOAD
-        |--------------------------------------------------------------------------
-        */
-        if ($request->hasFile('MOVpdf')) {
-
-            if ($MonitoringMB->MOVpdf &&
-                Storage::disk('public')->exists($MonitoringMB->MOVpdf)) {
-
-                Storage::disk('public')->delete($MonitoringMB->MOVpdf);
-            }
-
-            $validatedData['MOVpdf'] =
-                $request->file('MOVpdf')
-                        ->store('Minahang_Bayan_Monitoring', 'public');
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | 4️⃣ HANDLE MAP UPLOAD
-        |--------------------------------------------------------------------------
-        */
-        if ($request->hasFile('map')) {
-
-            if ($MonitoringMB->map &&
-                Storage::disk('public')->exists($MonitoringMB->map)) {
-
+        elseif ($request->hasFile('map')) {
+            if ($MonitoringMB->map && Storage::disk('public')->exists($MonitoringMB->map)) {
                 Storage::disk('public')->delete($MonitoringMB->map);
             }
 
-            $validatedData['map'] =
-                $request->file('map')
-                        ->store('Minahang_Bayan_Monitoring', 'public');
-        }
+            $this->deleteBackupFile('Minahang_Bayan_Monitoring/map', $MonitoringMB->map);
 
-        /*
-        |--------------------------------------------------------------------------
-        | 5️⃣ KEEP EXISTING FILES IF UNCHANGED
-        |--------------------------------------------------------------------------
-        */
-        if (!$request->hasFile('MOVpdf') && $request->clear_MOVpdf != '1') {
-            $validatedData['MOVpdf'] = $MonitoringMB->MOVpdf;
-        }
+            $file = $request->file('map');
+            $fileName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME) . '_' . time() . '.' . $file->getClientOriginalExtension();
 
-        if (!$request->hasFile('map') && $request->clear_map != '1') {
+            $validatedData['map'] = $file->storeAs('Minahang_Bayan_Monitoring', $fileName, 'public');
+            $this->backupFile($file, 'Minahang_Bayan_Monitoring/map', $fileName);
+        }
+        else {
             $validatedData['map'] = $MonitoringMB->map;
         }
 
+        $validatedData['updated_by'] = $request->input('updated_by');
         $MonitoringMB->update($validatedData);
-
         return response()->json($MonitoringMB, 200);
     }
 
@@ -269,6 +280,38 @@ class MonitoringMBController extends Controller
                 'message' => 'Failed to delete all entries',
                 'error' => $e->getMessage()
             ], 500);
+        }
+    }
+
+    private function backupFile($file, $folder, $fileName)
+    {
+        try {
+            $backupRoot = env('MTSS_BACKUP_PATH');
+            if (!$backupRoot) return;
+
+            $backupFolder = rtrim($backupRoot, '\\/') . '\\' . str_replace('/', '\\', $folder);
+
+            if (!is_dir($backupFolder)) {
+                mkdir($backupFolder, 0777, true);
+            }
+
+            copy($file->getRealPath(), $backupFolder . '\\' . $fileName);
+        } catch (\Throwable $e) {
+            \Log::error('MB backup failed: ' . $e->getMessage());
+        }
+    }
+
+    private function deleteBackupFile($folder, $filePath)
+    {
+        if (!$filePath) return;
+
+        $backupRoot = env('MTSS_BACKUP_PATH');
+        if (!$backupRoot) return;
+
+        $backupPath = rtrim($backupRoot, '\\/') . '\\' . str_replace('/', '\\', $folder) . '\\' . basename($filePath);
+
+        if (file_exists($backupPath)) {
+            unlink($backupPath);
         }
     }
 

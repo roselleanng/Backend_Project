@@ -72,4 +72,22 @@ class RenewalChronologyController extends Controller
             ], 500);
         }
     }
+
+    public function destroy($id)
+    {
+        try {
+            $row = RenewalChronology::findOrFail($id);
+            $row->delete();
+
+            return response()->json([
+                'message' => 'Chronology deleted successfully'
+            ], 200);
+
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Delete failed',
+                'error' => $e->getMessage()
+            ], 500);
+        }
+    }
 }

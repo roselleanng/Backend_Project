@@ -5,9 +5,11 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use App\Models\RenewalRequirement;
 use App\Models\RenewalRequirementUpload;
+use App\Models\Details;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\File;
 
 class RenewalRequirementsController extends Controller
 {
@@ -42,6 +44,11 @@ class RenewalRequirementsController extends Controller
             return response()->json(['message' => 'Invalid requirements payload'], 422);
         }
 
+        $detail = Details::findOrFail($id_reference);
+
+        $applicationType = Str::slug($detail->application ?? 'unknown_application');
+        $tenementName = Str::slug($detail->tenement_name ?? 'unknown_tenement');
+
         DB::beginTransaction();
 
         try {
@@ -70,10 +77,13 @@ class RenewalRequirementsController extends Controller
 
                     foreach ($uploadedFiles as $fileIndex => $file) {
                         $type = $uploadTypes[$fileIndex] ?? 'document';
+                        $requirementNo = $requirement->requirement_no ?? ($index + 1);
 
                         $fileName = Str::uuid() . '.' . $file->getClientOriginalExtension();
-                        $folder = "renewal_requirements/{$id_reference}/requirement_{$requirement->id}";
+                        $folder = "renewal_requirements/{$applicationType}/{$tenementName}/requirement_{$requirementNo}";
+
                         $path = $file->storeAs($folder, $fileName, 'public');
+                        $this->backupFile($file, $folder, $fileName);
 
                         RenewalRequirementUpload::create([
                             'renewal_requirement_id' => $requirement->id,
@@ -108,20 +118,55 @@ class RenewalRequirementsController extends Controller
 
     public function deleteUpload($id)
     {
+        $upload = RenewalRequirementUpload::findOrFail($id);
+
+        // delete local
+        Storage::disk('public')->delete($upload->file_path);
+
+        // delete backup
+        $this->deleteBackupFile(
+            dirname($upload->file_path),
+            $upload->file_path
+        );
+
+        $upload->delete();
+
+        return response()->json(['message' => 'Upload deleted successfully']);
+    }
+
+    private function backupFile($file, $folder, $fileName)
+    {
         try {
-            $upload = RenewalRequirementUpload::findOrFail($id);
+            $backupRoot = env('MTES_BACKUP_PATH');
 
-            Storage::disk('public')->delete($upload->file_path);
-            $upload->delete();
+            if (!$backupRoot) {
+                return;
+            }
 
-            return response()->json(['message' => 'Upload deleted successfully']);
+            $backupFolder = rtrim($backupRoot, '\\/') . '\\' . str_replace('/', '\\', $folder);
+
+            if (!is_dir($backupFolder)) {
+                mkdir($backupFolder, 0777, true);
+            }
+
+            copy($file->getRealPath(), $backupFolder . '\\' . $fileName);
+
         } catch (\Throwable $e) {
-            return response()->json([
-                'message' => 'Failed to delete upload',
-                'error' => $e->getMessage(),
-                'line' => $e->getLine(),
-                'file' => $e->getFile(),
-            ], 500);
+            \Log::error('File backup failed: ' . $e->getMessage());
+        }
+    }
+
+    private function deleteBackupFile($folder, $filePath)
+    {
+        if (!$filePath) return;
+
+        $backupRoot = env('MTES_BACKUP_PATH');
+        if (!$backupRoot) return;
+
+        $backupPath = rtrim($backupRoot, '\\/') . '\\' . str_replace('/', '\\', $folder) . '\\' . basename($filePath);
+
+        if (file_exists($backupPath)) {
+            unlink($backupPath);
         }
     }
 }

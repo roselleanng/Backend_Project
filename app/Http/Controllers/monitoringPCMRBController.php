@@ -24,14 +24,19 @@ class MonitoringPCMRBController extends Controller
         $filePath = null;
 
         if ($request->hasFile('MOVpdf')) {
+
             $file = $request->file('MOVpdf');
-            
-            // Check if the file is indeed a valid instance of UploadedFile
-            if ($file instanceof \Illuminate\Http\UploadedFile) {
-                $filePath = $file->store('PCMRB_Monitoring', 'public');
-            } else {
-                return response()->json(['message' => 'Uploaded file is not valid'], 400);
-            }
+
+            $originalName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+            $extension = $file->getClientOriginalExtension();
+
+            $fileName = $originalName . '_' . time() . '.' . $extension;
+
+            // 🔹 SAVE LOCAL
+            $filePath = $file->storeAs('PCMRB_Monitoring', $fileName, 'public');
+
+            // 🔹 SAVE BACKUP
+            $this->backupFile($file, 'PCMRB_Monitoring/MOVpdf', $fileName);
         }
 
         $MonitoringPCMRB = MonitoringPCMRB::create([
@@ -40,14 +45,26 @@ class MonitoringPCMRBController extends Controller
             'province_huc' => $request->input('province_huc'),
             'meeting_date' => $request->input('meeting_date'),
             'MOVpdf' => $filePath,
+            'created_by' => $request->input('created_by'),
+            'updated_by' => $request->input('created_by'),
         ]);
 
         return response()->json($MonitoringPCMRB);
     }
 
-    public function index()
+    public function index(Request $request)
     {
-        return response()->json(MonitoringPCMRB::all());
+        $query = MonitoringPCMRB::query();
+
+        if ($request->has('viewer') && $request->viewer == 1 && $request->filled('meetings_conducted')) {
+            $approvedMeeting = strtolower(trim($request->meetings_conducted));
+
+            $query->whereRaw('LOWER(meetings_conducted) LIKE ?', ['%' . $approvedMeeting . '%']);
+        }
+
+        return response()->json(
+            $query->orderByDesc('meeting_date')->get()
+        );
     }
 
     /**
@@ -65,14 +82,26 @@ class MonitoringPCMRBController extends Controller
         }
 
         try {
-            if ($MonitoringPCMRB->MOVpdf) {
-                Storage::delete($MonitoringPCMRB->MOVpdf);
+            // 🔴 DELETE LOCAL FILE
+            if ($MonitoringPCMRB->MOVpdf &&
+                Storage::disk('public')->exists($MonitoringPCMRB->MOVpdf)) {
+
+                Storage::disk('public')->delete($MonitoringPCMRB->MOVpdf);
             }
 
+            // 🔴 DELETE BACKUP FILE
+            $this->deleteBackupFile('PCMRB_Monitoring/MOVpdf', $MonitoringPCMRB->MOVpdf);
+
+            // 🔴 DELETE RECORD
             $MonitoringPCMRB->delete();
+
             return response()->json(['message' => 'Entry deleted successfully']);
+
         } catch (Exception $e) {
-            return response()->json(['message' => 'Failed to delete entry', 'error' => $e->getMessage()], 500);
+            return response()->json([
+                'message' => 'Failed to delete entry',
+                'error' => $e->getMessage()
+            ], 500);
         }
     }
 
@@ -101,70 +130,65 @@ class MonitoringPCMRBController extends Controller
      */
     public function update(Request $request, $ID)
     {
-        
-          
-            $MonitoringPCMRB = MonitoringPCMRB::find($ID);
-        
-            if (!$MonitoringPCMRB) {
-                return response()->json(['message' => 'Entry not found'], 404);
-            }
-        
-            // Validate the incoming request data
-            $validatedData = $request->validate([
-                'month' => 'required|string',
-                'meetings_conducted' => 'required|string',
-                'province_huc' => 'required|string',
-                'meeting_date' => 'nullable|date',
-                'MOVpdf' => 'nullable|file|mimes:pdf|max:5120',
-               
-            ]);
-        
-        /*
-        |--------------------------------------------------------------------------
-        | 1️⃣ DELETE EXISTING FILE (If Checkbox Checked)
-        |--------------------------------------------------------------------------
-        */
+        $MonitoringPCMRB = MonitoringPCMRB::find($ID);
+
+        if (!$MonitoringPCMRB) {
+            return response()->json(['message' => 'Entry not found'], 404);
+        }
+
+        $validatedData = $request->validate([
+            'month' => 'required|string',
+            'meetings_conducted' => 'required|string',
+            'province_huc' => 'required|string',
+            'meeting_date' => 'nullable|date',
+            'MOVpdf' => 'nullable|file|mimes:pdf|max:5120',
+        ]);
+
+        // DELETE existing file
         if ($request->clear_MOVpdf == '1') {
-    
             if ($MonitoringPCMRB->MOVpdf &&
                 Storage::disk('public')->exists($MonitoringPCMRB->MOVpdf)) {
-    
+
                 Storage::disk('public')->delete($MonitoringPCMRB->MOVpdf);
             }
-    
+
+            $this->deleteBackupFile('PCMRB_Monitoring/MOVpdf', $MonitoringPCMRB->MOVpdf);
+
             $validatedData['MOVpdf'] = null;
         }
-    
-        /*
-        |--------------------------------------------------------------------------
-        | 2️⃣ HANDLE NEW FILE UPLOAD
-        |--------------------------------------------------------------------------
-        */
-        if ($request->hasFile('MOVpdf')) {
-    
+
+        // REPLACE with new file
+        elseif ($request->hasFile('MOVpdf')) {
             if ($MonitoringPCMRB->MOVpdf &&
                 Storage::disk('public')->exists($MonitoringPCMRB->MOVpdf)) {
-    
+
                 Storage::disk('public')->delete($MonitoringPCMRB->MOVpdf);
             }
-    
-            $filePath = $request->file('MOVpdf')
-                                ->store('WPCMRB_Monitoring', 'public');
-    
+
+            $this->deleteBackupFile('PCMRB_Monitoring/MOVpdf', $MonitoringPCMRB->MOVpdf);
+
+            $file = $request->file('MOVpdf');
+
+            $originalName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+            $extension = $file->getClientOriginalExtension();
+            $fileName = $originalName . '_' . time() . '.' . $extension;
+
+            $filePath = $file->storeAs('PCMRB_Monitoring', $fileName, 'public');
+
+            $this->backupFile($file, 'PCMRB_Monitoring/MOVpdf', $fileName);
+
             $validatedData['MOVpdf'] = $filePath;
         }
-    
-        /*
-        |--------------------------------------------------------------------------
-        | 3️⃣ KEEP EXISTING FILE IF NOTHING CHANGED
-        |--------------------------------------------------------------------------
-        */
-        if (!$request->hasFile('MOVpdf') && $request->clear_MOVpdf != '1') {
+
+        // KEEP existing file
+        else {
             $validatedData['MOVpdf'] = $MonitoringPCMRB->MOVpdf;
         }
-    
+
+        $validatedData['updated_by'] = $request->input('updated_by');
+
         $MonitoringPCMRB->update($validatedData);
-    
+
         return response()->json($MonitoringPCMRB);
     }
 
@@ -188,6 +212,39 @@ class MonitoringPCMRBController extends Controller
                 'message' => 'Failed to delete all entries',
                 'error' => $e->getMessage()
             ], 500);
+        }
+    }
+
+    private function backupFile($file, $folder, $fileName)
+    {
+        try {
+            $backupRoot = env('MTSS_BACKUP_PATH');
+            if (!$backupRoot) return;
+
+            $backupFolder = rtrim($backupRoot, '\\/') . '\\' . str_replace('/', '\\', $folder);
+
+            if (!is_dir($backupFolder)) {
+                mkdir($backupFolder, 0777, true);
+            }
+
+            copy($file->getRealPath(), $backupFolder . '\\' . $fileName);
+
+        } catch (\Throwable $e) {
+            \Log::error('DMPF backup failed: ' . $e->getMessage());
+        }
+    }
+
+    private function deleteBackupFile($folder, $filePath)
+    {
+        if (!$filePath) return;
+
+        $backupRoot = env('MTSS_BACKUP_PATH');
+        if (!$backupRoot) return;
+
+        $backupPath = rtrim($backupRoot, '\\/') . '\\' . str_replace('/', '\\', $folder) . '\\' . basename($filePath);
+
+        if (file_exists($backupPath)) {
+            unlink($backupPath);
         }
     }
 }

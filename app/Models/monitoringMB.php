@@ -28,5 +28,7 @@ class MonitoringMB extends Model
         'mmd_personnel',
         'MOVpdf',
         'map',
+        'created_by',
+        'updated_by'
     ];
 }

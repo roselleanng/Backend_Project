@@ -12,6 +12,7 @@ class MandatoryRequirement extends Model
         'id_reference',
         'requirement_no',
         'requirement_text',
+        'row_type',
         'remarks',
         'recommendation',
     ];

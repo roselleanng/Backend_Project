@@ -6,7 +6,9 @@ use App\Models\MonitoringOSTC;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str; // Add this for generating random strings
+
 use Exception;
 
 class MonitoringOSTCController extends Controller
@@ -49,11 +51,23 @@ class MonitoringOSTCController extends Controller
         $filePath = null;
 
         if ($request->hasFile('MOVpdf')) {
-            $filePath = $request->file('MOVpdf')->store('OSTC', 'public');
+            $file = $request->file('MOVpdf');
+
+            $originalName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+            $extension = $file->getClientOriginalExtension();
+            $fileName = $originalName . '_' . time() . '.' . $extension;
+
+            $filePath = $file->storeAs('OSTC', $fileName, 'public');
+
+            $this->backupFile($file, 'OSTC/MOVpdf', $fileName);
         }
 
-        // Create a new MonitoringOSTC entry with the validated data
-        $MonitoringOSTC = MonitoringOSTC::create(array_merge($validatedData, ['MOVpdf' => $filePath]));
+        $validatedData['created_by'] = $request->user()->id ?? $request->input('created_by');
+        $validatedData['updated_by'] = $request->user()->id ?? $request->input('created_by');
+
+        $MonitoringOSTC = MonitoringOSTC::create(array_merge($validatedData, [
+            'MOVpdf' => $filePath
+        ]));
 
         // Return the newly created entry as a JSON response
         return response()->json($MonitoringOSTC);
@@ -64,9 +78,18 @@ class MonitoringOSTCController extends Controller
      *
      * @return \Illuminate\Http\JsonResponse
      */
-    public function index()
+    public function index(Request $request)
     {
-        return response()->json(MonitoringOSTC::all());
+        $query = MonitoringOSTC::query();
+
+        if ($request->has('viewer') && $request->viewer == 1 && $request->filled('client')) {
+            $approvedName = strtolower(trim($request->client));
+            $query->whereRaw('LOWER(client) LIKE ?', ['%' . $approvedName . '%']);
+        }
+
+        return response()->json(
+            $query->orderByDesc('issued')->get()
+        );
     }
 
     /**
@@ -78,23 +101,21 @@ class MonitoringOSTCController extends Controller
     public function destroy($no)
     {
         $MonitoringOSTC = MonitoringOSTC::find($no);
-    
+
         if (!$MonitoringOSTC) {
             return response()->json(['message' => 'Entry not found'], 404);
         }
-    
+
         try {
-    
-            if ($MonitoringOSTC->MOVpdf && 
-                Storage::disk('public')->exists($MonitoringOSTC->MOVpdf)) {
-    
+            if ($MonitoringOSTC->MOVpdf && Storage::disk('public')->exists($MonitoringOSTC->MOVpdf)) {
                 Storage::disk('public')->delete($MonitoringOSTC->MOVpdf);
             }
-    
+
+            $this->deleteBackupFile('OSTC/MOVpdf', $MonitoringOSTC->MOVpdf);
+
             $MonitoringOSTC->delete();
-    
+
             return response()->json(['message' => 'Entry deleted successfully']);
-    
         } catch (Exception $e) {
             return response()->json([
                 'message' => 'Failed to delete entry',
@@ -129,20 +150,19 @@ class MonitoringOSTCController extends Controller
     public function update(Request $request, $no)
     {
         $MonitoringOSTC = MonitoringOSTC::find($no);
-    
+
         if (!$MonitoringOSTC) {
             return response()->json(['message' => 'Entry not found'], 404);
         }
-    
-        // Convert empty date strings to null
+
         $request->merge([
             'received_ord' => $request->received_ord ?: null,
             'received_mmd' => $request->received_mmd ?: null,
             'payment_date' => $request->payment_date ?: null,
             'sample_inspection' => $request->sample_inspection ?: null,
-            'mmd_personnel' => $request->sample_inspection ?: null,
+            'mmd_personnel' => $request->mmd_personnel ?: null,
         ]);
-    
+
         $validatedData = $request->validate([
             'client' => 'required|string',
             'certification_no' => 'required|string',
@@ -158,48 +178,48 @@ class MonitoringOSTCController extends Controller
             'mmd_personnel' => 'nullable|string',
             'MOVpdf' => 'nullable|file|mimes:pdf|max:5120',
         ]);
-    
-        /*
-        |--------------------------------------------------------------------------
-        | 1️⃣ DELETE EXISTING FILE (If Checkbox Checked)
-        |--------------------------------------------------------------------------
-        */
+
+        // DELETE existing file
         if ($request->clear_MOVpdf == '1') {
-    
             if ($MonitoringOSTC->MOVpdf && Storage::disk('public')->exists($MonitoringOSTC->MOVpdf)) {
                 Storage::disk('public')->delete($MonitoringOSTC->MOVpdf);
             }
-    
+
+            $this->deleteBackupFile('OSTC/MOVpdf', $MonitoringOSTC->MOVpdf);
+
             $validatedData['MOVpdf'] = null;
         }
-    
-        /*
-        |--------------------------------------------------------------------------
-        | 2️⃣ HANDLE NEW FILE UPLOAD
-        |--------------------------------------------------------------------------
-        */
-        if ($request->hasFile('MOVpdf')) {
-    
-            // Delete old file first
+
+        // REPLACE with new file
+        elseif ($request->hasFile('MOVpdf')) {
             if ($MonitoringOSTC->MOVpdf && Storage::disk('public')->exists($MonitoringOSTC->MOVpdf)) {
                 Storage::disk('public')->delete($MonitoringOSTC->MOVpdf);
             }
-    
-            $filePath = $request->file('MOVpdf')->store('OSTC', 'public');
+
+            $this->deleteBackupFile('OSTC/MOVpdf', $MonitoringOSTC->MOVpdf);
+
+            $file = $request->file('MOVpdf');
+
+            $originalName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+            $extension = $file->getClientOriginalExtension();
+            $fileName = $originalName . '_' . time() . '.' . $extension;
+
+            $filePath = $file->storeAs('OSTC', $fileName, 'public');
+
+            $this->backupFile($file, 'OSTC/MOVpdf', $fileName);
+
             $validatedData['MOVpdf'] = $filePath;
         }
-    
-        /*
-        |--------------------------------------------------------------------------
-        | 3️⃣ KEEP EXISTING FILE IF NOTHING CHANGED
-        |--------------------------------------------------------------------------
-        */
-        if (!$request->hasFile('MOVpdf') && $request->clear_MOVpdf != '1') {
+
+        // KEEP existing file
+        else {
             $validatedData['MOVpdf'] = $MonitoringOSTC->MOVpdf;
         }
-    
+
+        $validatedData['updated_by'] = $request->user()->id ?? $request->input('updated_by');
+
         $MonitoringOSTC->update($validatedData);
-    
+
         return response()->json($MonitoringOSTC);
     }
 
@@ -225,4 +245,39 @@ class MonitoringOSTCController extends Controller
             ], 500);
         }
     }
+    private function backupFile($file, $folder, $fileName)
+    {
+        try {
+            $backupRoot = env('MTSS_BACKUP_PATH');
+
+            if (!$backupRoot) {
+                return;
+            }
+
+            $backupFolder = rtrim($backupRoot, '\\/') . '\\' . str_replace('/', '\\', $folder);
+
+            if (!is_dir($backupFolder)) {
+                mkdir($backupFolder, 0777, true);
+            }
+
+            copy($file->getRealPath(), $backupFolder . '\\' . $fileName);
+
+        } catch (\Throwable $e) {
+            \Log::error('OSTC backup failed: ' . $e->getMessage());
+        }
+    }
+
+    private function deleteBackupFile($folder, $filePath)
+{
+    if (!$filePath) return;
+
+    $backupRoot = env('MTSS_BACKUP_PATH');
+    if (!$backupRoot) return;
+
+    $backupPath = rtrim($backupRoot, '\\/') . '\\' . str_replace('/', '\\', $folder) . '\\' . basename($filePath);
+
+    if (file_exists($backupPath)) {
+        unlink($backupPath);
+    }
+}
 }

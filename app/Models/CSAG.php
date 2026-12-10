@@ -28,6 +28,8 @@ class CSAG extends Model
         'attachment',
         'documents',
         'vsheet',
+        'created_by',
+        'updated_by',
     ];
 
     // Accessors to return empty string instead of null for nullable string fields

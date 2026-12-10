@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use App\Models\Chronology;
+use Illuminate\Support\Facades\Log;
 
 class ChronologyController extends Controller
 {
@@ -17,11 +18,12 @@ class ChronologyController extends Controller
 
             return response()->json($rows);
         } catch (\Throwable $e) {
+            // Log the full exception on the server
+            Log::error("Chronology fetch failed: " . $e);
+
+            // Return a generic message to the client
             return response()->json([
-                'message' => 'Chronology fetch failed',
-                'error' => $e->getMessage(),
-                'line' => $e->getLine(),
-                'file' => $e->getFile(),
+                'message' => 'Chronology fetch failed'
             ], 500);
         }
     }
@@ -63,11 +65,28 @@ class ChronologyController extends Controller
 
             return response()->json(['message' => 'Chronology updated successfully']);
         } catch (\Throwable $e) {
+            Log::error("Chronology update failed: " . $e);
+
             return response()->json([
-                'message' => 'Chronology update failed',
-                'error' => $e->getMessage(),
-                'line' => $e->getLine(),
-                'file' => $e->getFile(),
+                'message' => 'Chronology update failed'
+            ], 500);
+        }
+    }
+
+    public function destroy($id)
+    {
+        try {
+            $chronology = Chronology::findOrFail($id);
+            $chronology->delete();
+
+            return response()->json([
+                'message' => 'Chronology deleted successfully'
+            ]);
+        } catch (\Throwable $e) {
+            Log::error("Chronology delete failed: " . $e);
+
+            return response()->json([
+                'message' => 'Chronology delete failed'
             ], 500);
         }
     }

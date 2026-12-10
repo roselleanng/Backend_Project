@@ -21,5 +21,7 @@ class MonitoringDMPF extends Model
         'transmittal',
         'released',
         'MOVpdf',
+        'created_by',
+        'updated_by'
     ];
 }

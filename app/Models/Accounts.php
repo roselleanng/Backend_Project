@@ -2,19 +2,31 @@
 
 namespace App\Models;
 
+use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
-use Illuminate\Database\Eloquent\Model;
+use Laravel\Sanctum\HasApiTokens;
 
-class Accounts extends Model
+class Accounts extends Authenticatable
 {
-    use HasFactory;
-    protected $table = 'accounts';
+    use HasApiTokens, HasFactory;
 
+    protected $table = 'accounts';
+    public $timestamps = false;
+    
     protected $fillable = [
+        'section',
         'username',
         'email',
-        'password'
+        'password',
+        'status',
+        'allowed_sections',
     ];
 
-    public $timestamps = false;
+    protected $hidden = [
+        'password',
+    ];
+
+    protected $casts = [
+        'allowed_sections' => 'array',
+    ];
 }

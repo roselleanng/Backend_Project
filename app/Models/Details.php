@@ -44,8 +44,10 @@ class Details extends Model
         'application',
         'expiration_date',
         'renewal_file_date',
-        'comments'
+        'comments',
+        'created_by',
+        'updated_by'
     ];
 
-    public $timestamps = false;
+    
 }

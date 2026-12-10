@@ -136,19 +136,13 @@ Route::delete('/api/MonitoringPCMRB/{ID}', [MonitoringPCMRBController::class, 'd
 
 // Route to get a specific record by ID
 Route::get('/get_details/{id}', [DetailsController::class, 'getDetailsById']);
-
 Route::post('/add_details', [DetailsController::class, 'create']);
-
-
 Route::delete('/delete_detail/{id}/', [DetailsController::class, 'delete']);
-
-
-
 Route::post('/update_comment', [DetailsController::class, 'updateComment']);
 
 
-Route::post('/add_accounts', [AccountsController::class, 'create']);
-Route::post('/update_accounts/{id}/', [AccountsController::class, 'update']); 
+//Route::post('/add_accounts', [AccountsController::class, 'create']);
+//Route::post('/update_accounts/{id}/', [AccountsController::class, 'update']); 
 
 
 

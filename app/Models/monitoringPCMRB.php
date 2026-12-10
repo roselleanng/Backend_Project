@@ -19,6 +19,8 @@ class monitoringPCMRB extends Model
         'province_huc',
         'meeting_date',
         'MOVpdf',
+        'created_by',
+        'updated_by'
     ];
 
 }

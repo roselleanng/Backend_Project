@@ -20,5 +20,7 @@ class MOEP extends Model
         'issued',
         'validated',
         'reportPDF',
+        'created_by',
+        'updated_by',
     ];
 }

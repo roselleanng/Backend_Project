@@ -29,5 +29,7 @@ class QUARRY extends Model
         'attachment',
         'documents',
         'vsheet',
+        'created_by',
+        'updated_by',
     ];
 }

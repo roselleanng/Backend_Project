@@ -4,15 +4,24 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use App\Models\Details;
+use App\Models\ViewerAccessRequest;
 
 class DetailsController extends Controller
 {
     // Method to create a new record
     public function create(Request $request)
     {
-        // Log the received data to check what is being sent from Vue.js
-    \Log::info('Received data:', $request->all());
-        // Validate incoming request data
+
+    // Minimal logging, without sensitive data
+    \Log::info('Details create request received', [
+        'user_id' => $request->created_by ?? null,
+        'tenement_name' => $request->tenement_name ?? null
+    ]);
+
+    // Log the received data to check what is being sent from Vue.js
+    //\Log::info('Received data:', $request->all());
+    
+    // Validate incoming request data
         $request->validate([
             'stage_of_processing' => 'nullable',
             'status' => 'required',
@@ -38,14 +47,16 @@ class DetailsController extends Controller
             'commodity' => 'required',
             'authorized_rep' => 'required',
             'category' => 'required',
-            'contact_no' => 'required',
-            'email' => 'required|email',
+            'contact_no' => 'nullable',
+            'email' => 'nullable|email',
             'address' => 'required',
             'oth_rs' => 'nullable',
             'others' => 'nullable',
             'expiration_date' => 'nullable',
             'renewal_file_date' => 'nullable',
             'application' => 'required',
+            'created_by' => 'nullable|integer',
+            'updated_by' => 'nullable|integer',
         ]);
     
         // Process dynamic location fields
@@ -80,9 +91,11 @@ class DetailsController extends Controller
         $details->fill($request->except([
             'barangay', 'barangay1', 'barangay2', 'barangay3',
             'city', 'city1', 'city2', 'city3',
-            'province', 'province1', 'province2', 'province3'
+            'province', 'province1', 'province2', 'province3',
         ]));
 
+        $details->created_by = $request->created_by;
+        $details->updated_by = $request->created_by;
 
     
         // Save each location field
@@ -147,6 +160,7 @@ class DetailsController extends Controller
             'expiration_date' => 'nullable',
             'renewal_file_date' => 'nullable',
             'application' => 'nullable',
+            'updated_by' => 'nullable|integer',
         ]);
     
         // Convert empty strings to null
@@ -186,21 +200,31 @@ class DetailsController extends Controller
         ])->toArray());
     
         // Assign grouped locations
-        $details->barangay = $barangays[0] ?? null;
-        $details->barangay1 = $barangays[1] ?? null;
-        $details->barangay2 = $barangays[2] ?? null;
-        $details->barangay3 = $barangays[3] ?? null;
-    
-        $details->city = $cities[0] ?? null;
-        $details->city1 = $cities[1] ?? null;
-        $details->city2 = $cities[2] ?? null;
-        $details->city3 = $cities[3] ?? null;
-    
-        $details->province = $provinces[0] ?? null;
-        $details->province1 = $provinces[1] ?? null;
-        $details->province2 = $provinces[2] ?? null;
-        $details->province3 = $provinces[3] ?? null;
-    
+        $hasLocationFields = $request->hasAny([
+            'barangay','barangay1','barangay2','barangay3',
+            'city','city1','city2','city3',
+            'province','province1','province2','province3'
+        ]);
+
+        if ($hasLocationFields) {
+
+            $details->barangay = $barangays[0] ?? $details->barangay;
+            $details->barangay1 = $barangays[1] ?? null;
+            $details->barangay2 = $barangays[2] ?? null;
+            $details->barangay3 = $barangays[3] ?? null;
+
+            $details->city = $cities[0] ?? $details->city;
+            $details->city1 = $cities[1] ?? null;
+            $details->city2 = $cities[2] ?? null;
+            $details->city3 = $cities[3] ?? null;
+
+            $details->province = $provinces[0] ?? $details->province;
+            $details->province1 = $provinces[1] ?? null;
+            $details->province2 = $provinces[2] ?? null;
+            $details->province3 = $provinces[3] ?? null;
+}
+        $details->updated_by = $request->updated_by;
+        $details->updated_at = now();
         $details->save();
     
         return response()->json([
@@ -282,5 +306,46 @@ class DetailsController extends Controller
             'message' => 'Status updated successfully',
             'data' => $details
         ], 200);
+    }
+
+    public function viewerMtesData(Request $request)
+    {
+        $request->validate([
+            'viewer_account_id' => 'required|integer',
+            'page_type' => 'required|string|in:new,permit',
+            'application_type' => 'required|string',
+            'applicant_name' => 'required|string',
+        ]);
+
+        $viewerId = $request->viewer_account_id;
+        $pageType = strtolower(trim($request->page_type));
+        $applicationType = strtolower(trim($request->application_type));
+        $applicantName = trim($request->applicant_name);
+
+        $approved = ViewerAccessRequest::where('viewer_account_id', $viewerId)
+            ->where('section', 'mtes')
+            ->where('requested_data', $pageType)
+            ->whereRaw('LOWER(application_type) = ?', [$applicationType])
+            ->whereRaw('LOWER(TRIM(applicant_name)) LIKE ?', ['%' . strtolower($applicantName) . '%'])
+            ->where('status', 'approved')
+            ->where('expires_at', '>', now())
+            ->orderByDesc('approved_at')
+            ->orderByDesc('expires_at')
+            ->first();
+
+        if (!$approved) {
+            return response()->json([]);
+        }
+
+        $query = Details::whereRaw('LOWER(application) = ?', [$applicationType])
+            ->whereRaw('TRIM(LOWER(tenement_name)) = TRIM(LOWER(?))', [$applicantName]);
+
+            if ($pageType === 'new') {
+                $query->where('status', '!=', 'Issued');
+            } elseif ($pageType === 'permit') {
+                $query->where('status', 'Issued');
+            }
+
+        return response()->json($query->get());
     }
 }

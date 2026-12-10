@@ -6,6 +6,7 @@ use App\Models\MonitoringInventory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str; // Add this for generating random strings
 use Exception;
 
@@ -35,7 +36,15 @@ class MonitoringInventoryController extends Controller
 
             // Check if the file is indeed a valid instance of UploadedFile
             if ($file instanceof \Illuminate\Http\UploadedFile) {
-                $filePath = $file->store('public/Inventory');
+                $file = $request->file('MOVpdf');
+
+                $originalName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+                $extension = $file->getClientOriginalExtension();
+                $fileName = $originalName . '_' . time() . '.' . $extension;
+
+                $filePath = $file->storeAs('Inventory', $fileName, 'public');
+
+                $this->backupFile($file, 'Inventory/MOVpdf', $fileName);
             } else {
                 return response()->json(['message' => 'Uploaded file is not valid'], 400);
             }
@@ -54,6 +63,8 @@ class MonitoringInventoryController extends Controller
             'released_date' => $request->input('released_date'),
             'mmd_personnel' => $request->input('mmd_personnel'),
             'MOVpdf' => $filePath,
+            'created_by' => $request->input('created_by'),
+            'updated_by' => $request->input('created_by'),
         ]);
 
         return response()->json($MonitoringInventory);
@@ -64,9 +75,30 @@ class MonitoringInventoryController extends Controller
      *
      * @return \Illuminate\Http\JsonResponse
      */
-    public function index()
+    public function index(Request $request)
     {
-        return response()->json(MonitoringInventory::all());
+        $query = MonitoringInventory::query();
+
+        if ($request->has('viewer') && $request->viewer == 1 && $request->filled('approved_location')) {
+            $location = trim($request->approved_location);
+            $parts = array_map('trim', explode('|', $location));
+
+            if (count($parts) >= 1 && $parts[0] !== '') {
+                $query->whereRaw('LOWER(province) = ?', [strtolower($parts[0])]);
+            }
+
+            if (count($parts) >= 2 && $parts[1] !== '') {
+                $query->whereRaw('LOWER(city_municipality) = ?', [strtolower($parts[1])]);
+            }
+
+            if (count($parts) >= 3 && $parts[2] !== '') {
+                $query->whereRaw('LOWER(barangay) = ?', [strtolower($parts[2])]);
+            }
+        }
+
+        return response()->json(
+            $query->orderByDesc('released_date')->get()
+        );
     }
 
     /**
@@ -84,14 +116,26 @@ class MonitoringInventoryController extends Controller
         }
 
         try {
-            if ($MonitoringInventory->MOVpdf) {
-                Storage::delete($MonitoringInventory->MOVpdf);
+            // 🔴 DELETE LOCAL FILE
+            if ($MonitoringInventory->MOVpdf &&
+                Storage::disk('public')->exists($MonitoringInventory->MOVpdf)) {
+
+                Storage::disk('public')->delete($MonitoringInventory->MOVpdf);
             }
 
+            // 🔴 DELETE BACKUP FILE
+            $this->deleteBackupFile('Inventory/MOVpdf', $MonitoringInventory->MOVpdf);
+
+            // 🔴 DELETE RECORD
             $MonitoringInventory->delete();
+
             return response()->json(['message' => 'Entry deleted successfully']);
+
         } catch (Exception $e) {
-            return response()->json(['message' => 'Failed to delete entry', 'error' => $e->getMessage()], 500);
+            return response()->json([
+                'message' => 'Failed to delete entry',
+                'error' => $e->getMessage()
+            ], 500);
         }
     }
 
@@ -105,11 +149,11 @@ class MonitoringInventoryController extends Controller
     public function update(Request $request, $id)
     {
         $MonitoringInventory = MonitoringInventory::find($id);
-    
+
         if (!$MonitoringInventory) {
             return response()->json(['message' => 'Entry not found'], 404);
         }
-    
+
         $validatedData = $request->validate([
             'month' => 'required|string',
             'province' => 'required|string',
@@ -124,52 +168,54 @@ class MonitoringInventoryController extends Controller
             'mmd_personnel' => 'nullable|string',
             'MOVpdf' => 'nullable|file|mimes:pdf|max:5120',
         ]);
-    
-        /*
-        |--------------------------------------------------------------------------
-        | 1️⃣ DELETE EXISTING FILE (If Checkbox Checked)
-        |--------------------------------------------------------------------------
-        */
+
+        // DELETE (checkbox)
         if ($request->clear_MOVpdf == '1') {
-    
+
             if ($MonitoringInventory->MOVpdf &&
                 Storage::disk('public')->exists($MonitoringInventory->MOVpdf)) {
-    
+
                 Storage::disk('public')->delete($MonitoringInventory->MOVpdf);
             }
-    
+
+            $this->deleteBackupFile('Inventory/MOVpdf', $MonitoringInventory->MOVpdf);
+
             $validatedData['MOVpdf'] = null;
         }
-    
-        /*
-        |--------------------------------------------------------------------------
-        | 2️⃣ HANDLE NEW FILE UPLOAD
-        |--------------------------------------------------------------------------
-        */
-        if ($request->hasFile('MOVpdf')) {
-    
-            // delete old first
+
+        // REPLACE (new file)
+        elseif ($request->hasFile('MOVpdf')) {
+
             if ($MonitoringInventory->MOVpdf &&
                 Storage::disk('public')->exists($MonitoringInventory->MOVpdf)) {
-    
+
                 Storage::disk('public')->delete($MonitoringInventory->MOVpdf);
             }
-    
-            $filePath = $request->file('MOVpdf')->store('Inventory', 'public');
+
+            $this->deleteBackupFile('Inventory/MOVpdf', $MonitoringInventory->MOVpdf);
+
+            $file = $request->file('MOVpdf');
+
+            $originalName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+            $extension = $file->getClientOriginalExtension();
+            $fileName = $originalName . '_' . time() . '.' . $extension;
+
+            $filePath = $file->storeAs('Inventory', $fileName, 'public');
+
+            $this->backupFile($file, 'Inventory/MOVpdf', $fileName);
+
             $validatedData['MOVpdf'] = $filePath;
         }
-    
-        /*
-        |--------------------------------------------------------------------------
-        | 3️⃣ KEEP EXISTING FILE IF NOTHING CHANGED
-        |--------------------------------------------------------------------------
-        */
-        if (!$request->hasFile('MOVpdf') && $request->clear_MOVpdf != '1') {
+
+        // KEEP EXISTING
+        else {
             $validatedData['MOVpdf'] = $MonitoringInventory->MOVpdf;
         }
-    
+
+        $validatedData['updated_by'] = $request->input('updated_by');
+
         $MonitoringInventory->update($validatedData);
-    
+
         return response()->json($MonitoringInventory);
     }
 
@@ -203,6 +249,42 @@ class MonitoringInventoryController extends Controller
                 'message' => 'Failed to delete all entries',
                 'error' => $e->getMessage()
             ], 500);
+        }
+    }
+
+    private function backupFile($file, $folder, $fileName)
+        {
+            try {
+                $backupRoot = env('MTSS_BACKUP_PATH');
+
+                if (!$backupRoot) {
+                    return;
+                }
+
+                $backupFolder = rtrim($backupRoot, '\\/') . '\\' . str_replace('/', '\\', $folder);
+
+                if (!is_dir($backupFolder)) {
+                    mkdir($backupFolder, 0777, true);
+                }
+
+                copy($file->getRealPath(), $backupFolder . '\\' . $fileName);
+
+            } catch (\Throwable $e) {
+                \Log::error('OSTC backup failed: ' . $e->getMessage());
+            }
+        }
+
+        private function deleteBackupFile($folder, $filePath)
+    {
+        if (!$filePath) return;
+
+        $backupRoot = env('MTSS_BACKUP_PATH');
+        if (!$backupRoot) return;
+
+        $backupPath = rtrim($backupRoot, '\\/') . '\\' . str_replace('/', '\\', $folder) . '\\' . basename($filePath);
+
+        if (file_exists($backupPath)) {
+            unlink($backupPath);
         }
     }
 }

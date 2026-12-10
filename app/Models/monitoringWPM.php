@@ -23,5 +23,7 @@ class MonitoringWPM extends Model
         'released_date',
         'mmd_personnel',
         'MOVpdf',
+        'created_by',
+        'updated_by'
     ];
 }

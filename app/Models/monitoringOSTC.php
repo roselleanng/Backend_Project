@@ -27,5 +27,7 @@ class MonitoringOSTC extends Model
         'issued',
         'mmd_personnel',
         'MOVpdf',
+        'created_by',
+        'updated_by'
     ];
 }
