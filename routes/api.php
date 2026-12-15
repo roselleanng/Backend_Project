@@ -32,7 +32,7 @@ use App\Http\Controllers\RenewalMtsrStatusController;
 use App\Http\Controllers\ViewerAccessRequestController;
 
 use App\Http\Controllers\IsagMapController;
-
+use App\Http\Controllers\ApplicationMapController;
 
 use App\Http\Controllers\FactsheetWordController;
 
@@ -88,6 +88,12 @@ Route::middleware('auth:sanctum')->group(function () {
     ]);
 
     Route::get('/isag-map', [IsagMapController::class, 'index']);
+
+    // Combined ISAG, CSAG, and QUARRY polygons
+    Route::get('/application-map', [
+        ApplicationMapController::class,
+        'index'
+    ]);
 });
 
 Route::middleware('auth:sanctum')->group(function () {

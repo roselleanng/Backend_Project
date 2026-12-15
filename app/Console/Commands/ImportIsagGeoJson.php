@@ -121,11 +121,12 @@ class ImportIsagGeoJson extends Command
             }
 
             if ($parcelKey === '') {
-                $parcelKey = sprintf(
-                    'ISAG-2026-%d-P%02d',
-                    $isagId,
-                    $parcelNo
+                $this->warn(
+                    "Feature {$rowNumber} skipped: missing PARCEL_KEY."
                 );
+
+                $skipped++;
+                continue;
             }
 
             $parcel = IsagParcel::updateOrCreate(
